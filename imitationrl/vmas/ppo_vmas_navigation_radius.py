@@ -174,7 +174,7 @@ class MultiHeadGATBackbone(nn.Module):
         self.skip_proj = nn.Linear(feature_dim, hidden_dim * heads)
         self.elu = nn.ELU()
 
-    def _build_fc_dynamic_graph(self, x_flat, radius=0.3):
+    def _build_fc_dynamic_graph(self, x_flat, radius=2.25):
         B = x_flat.shape[0]
         device = x_flat.device
         
@@ -273,7 +273,7 @@ class FairVectorGCNBackbone(nn.Module):
         self.skip_proj = nn.Linear(feature_dim, wide_dim)
         self.elu = nn.ELU()
 
-    def _build_fc_dynamic_graph(self, x_flat, radius=0.3):
+    def _build_fc_dynamic_graph(self, x_flat, radius=2.25):
         B = x_flat.shape[0]
         device = x_flat.device
         
@@ -883,7 +883,7 @@ class VMASVectorizedEnv:
         N = self.num_agents
         
         MAX_CAPACITY = self.args.n_max 
-        radius=0.3
+        radius=2.25
         
         # 1. Extract raw absolute positions and velocities
         abs_pos = stacked_vmas_obs[:, :, 0:2] 
@@ -952,30 +952,30 @@ class VMASVectorizedEnv:
         #     graph = torch.cat([graph, padding], dim=2)
         
         # # 11. ZERO-PADDING FIX
-        if actual_k < MAX_CAPACITY:
-            pad_size = MAX_CAPACITY - actual_k
-            padding = torch.zeros((B, N, pad_size, self.feature_dim), device=self.device)
-            
-            # Push padded "ghost" nodes 100 meters away and deactivate them
-            padding[..., 0:2] = 100.0 
-            padding[..., 6] = 0.0 
-            
-            # Pad agents and goals SEPARATELY to preserve strict index boundaries
-            gathered_agents = torch.cat([gathered_agents, padding.clone()], dim=2)
-            gathered_goals = torch.cat([gathered_goals, padding.clone()], dim=2)
-        graph = torch.cat([gathered_agents, gathered_goals], dim=2) 
-
-        # 11. Zero-Padding if env size N < MAX_CAPACITY
         # if actual_k < MAX_CAPACITY:
-        #     padding = torch.zeros((B, N, 2 * (MAX_CAPACITY - actual_k), self.feature_dim), device=self.device)
+        #     pad_size = MAX_CAPACITY - actual_k
+        #     padding = torch.zeros((B, N, pad_size, self.feature_dim), device=self.device)
             
-        #     # THE FIX: Push all padded "ghost" nodes 100 meters away
+        #     # Push padded "ghost" nodes 100 meters away and deactivate them
         #     padding[..., 0:2] = 100.0 
-            
-        #     # Ensure padded nodes are distinctly marked as inactive
         #     padding[..., 6] = 0.0 
             
-        #     graph = torch.cat([graph, padding], dim=2)
+        #     # Pad agents and goals SEPARATELY to preserve strict index boundaries
+        #     gathered_agents = torch.cat([gathered_agents, padding.clone()], dim=2)
+        #     gathered_goals = torch.cat([gathered_goals, padding.clone()], dim=2)
+        # graph = torch.cat([gathered_agents, gathered_goals], dim=2) 
+
+        # 11. Zero-Padding if env size N < MAX_CAPACITY
+        if actual_k < MAX_CAPACITY:
+            padding = torch.zeros((B, N, 2 * (MAX_CAPACITY - actual_k), self.feature_dim), device=self.device)
+            
+            # THE FIX: Push all padded "ghost" nodes 100 meters away
+            padding[..., 0:2] = 100.0 
+            
+            # Ensure padded nodes are distinctly marked as inactive
+            padding[..., 6] = 0.0 
+            
+            graph = torch.cat([graph, padding], dim=2)
         
         return graph.reshape(self.num_envs, -1)
 

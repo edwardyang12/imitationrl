@@ -379,10 +379,10 @@ class GraphAgent(nn.Module):
         self.action_dim = np.prod(envs.single_action_space.shape)
         
         # GAT
-        self.backbone = MultiHeadGATBackbone(n_max=n_max, feature_dim=9)
+        # self.backbone = MultiHeadGATBackbone(n_max=n_max, feature_dim=9)
 
         # GCN 
-        # self.backbone = FairVectorGCNBackbone(n_max=n_max, feature_dim=9)
+        self.backbone = FairVectorGCNBackbone(n_max=n_max, feature_dim=9)
         gat_out_dim = 128
         
         self.actor_mlp = nn.Sequential(
@@ -1153,15 +1153,7 @@ if __name__ == "__main__":
     #     n_max=num_nodes
     # ).to(device)
 
-    # agent = MAPPOAgent(
-    #     envs.single_action_space, 
-    #     envs.single_observation_space.shape, 
-    #     num_agents_per_game, 
-    #     state_dim=state_dim, 
-    #     n_max=num_nodes
-    # ).to(device)
-
-    agent = TransformerAgent(
+    agent = MAPPOAgent(
         envs.single_action_space, 
         envs.single_observation_space.shape, 
         num_agents_per_game, 
@@ -1169,20 +1161,28 @@ if __name__ == "__main__":
         n_max=num_nodes
     ).to(device)
 
+    # agent = TransformerAgent(
+    #     envs.single_action_space, 
+    #     envs.single_observation_space.shape, 
+    #     num_agents_per_game, 
+    #     state_dim=state_dim, 
+    #     n_max=num_nodes
+    # ).to(device)
+
     # agent = GraphAgent(
     #     envs=envs, 
     #     n_max=num_nodes, 
     #     num_agents=num_agents_per_game
     # ).to(device)
 
-    # optimizer = optim.Adam([
-    #             {'params': list(agent.actor.parameters()) + 
-    #                        list(agent.actor_mean.parameters()) + 
-    #                        [agent.actor_logstd], 'lr': 3e-4}, 
+    optimizer = optim.Adam([
+                {'params': list(agent.actor.parameters()) + 
+                           list(agent.actor_mean.parameters()) + 
+                           [agent.actor_logstd], 'lr': 3e-4}, 
                 
-    #             {'params': list(agent.critic_encoder.parameters()) + 
-    #                        list(agent.critic_popart.parameters()), 'lr': 1e-3} 
-    #         ], eps=1e-5)
+                {'params': list(agent.critic_encoder.parameters()) + 
+                           list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+            ], eps=1e-5)
 
     # optimizer = optim.Adam([
     #         {'params': list(agent.backbone.parameters()) + 
@@ -1194,11 +1194,11 @@ if __name__ == "__main__":
     #                    list(agent.critic_popart.parameters()), 'lr': 1e-3} 
     #     ], eps=1e-5)
 
-    optimizer = optim.Adam([
-        {'params': agent.get_actor_parameters(), 'lr': 3e-4}, 
-        {'params': list(agent.critic_encoder.parameters()) + 
-                    list(agent.critic_popart.parameters()), 'lr': 1e-3} 
-    ], eps=1e-5)
+    # optimizer = optim.Adam([
+    #     {'params': agent.get_actor_parameters(), 'lr': 3e-4}, 
+    #     {'params': list(agent.critic_encoder.parameters()) + 
+    #                 list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+    # ], eps=1e-5)
 
     # ALGO Logic: Storage setup
     obs = torch.zeros((args.num_steps, actual_num_envs) + envs.single_observation_space.shape).to(device)

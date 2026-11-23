@@ -198,7 +198,7 @@ class GraphObservationNormalizer(nn.Module):
         return x_reshaped.view(B, -1)
 
 class MultiHeadGATBackbone(nn.Module):
-    def __init__(self, n_max, feature_dim=10, hidden_dim=64, out_dim=128, heads=4, radius=0.5):
+    def __init__(self, n_max, feature_dim=10, hidden_dim=64, out_dim=128, heads=4, radius=0.75):
         super().__init__()
         self.n_max = n_max
         self.feature_dim = feature_dim
@@ -282,7 +282,7 @@ class SeparatedVectorGCNConv(MessagePassing):
         return x_j + self.edge_proj(edge_attr)
 
 class FairVectorGCNBackbone(nn.Module):
-    def __init__(self, n_max, feature_dim=10, hidden_dim=64, out_dim=128, heads=4, radius=0.5):
+    def __init__(self, n_max, feature_dim=10, hidden_dim=64, out_dim=128, heads=4, radius=0.75):
         super().__init__()
         self.n_max = n_max
         self.feature_dim = feature_dim
@@ -380,7 +380,7 @@ class PopArt(nn.Module):
         return (x - self.mean) / torch.sqrt(self.std**2 + 1e-8)
 
 class GraphAgent(nn.Module):
-    def __init__(self, envs, n_max, num_agents, radius=0.5): 
+    def __init__(self, envs, n_max, num_agents, radius=0.75): 
         super().__init__()
         self.num_agents = num_agents
         self.n_max = n_max
@@ -446,7 +446,7 @@ class GraphAgent(nn.Module):
             
         return values.view(-1, 1)
 
-    def get_action_and_value(self, x_flat, action=None, denormalize=False):
+    def get_action_and_value(self, x_flat, action=None, denormalize=False, compute_value=True):
         x_norm = self.obs_normalizer.normalize(x_flat)
         valid_x, node_embeddings, valid_batch = self.backbone(x_norm)
         
@@ -537,9 +537,10 @@ class MAPPOAgent(nn.Module):
             values = self.critic_popart.denormalize(values)
         return values.view(-1, 1)
 
-    def get_action_and_value(self, x, action=None, denormalize=False):
+    def get_action_and_value(self, x, action=None, denormalize=False, compute_value=True):
         x_norm = self.obs_normalizer.normalize(x)
         
+        # Actor strictly observes local K-NN graph
         actor_features = self.actor(x_norm)
         action_means = self.actor_mean(actor_features)
         action_logstds = self.actor_logstd.expand_as(action_means)
@@ -549,8 +550,10 @@ class MAPPOAgent(nn.Module):
         probs = Normal(action_means, action_stds)
         if action is None:
             action = probs.sample()
+
+        value = self.get_value(x, denormalize) if compute_value else None
             
-        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), self.get_value(x, denormalize)
+        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), value
 
 class PointNetAgent(nn.Module):
     def __init__(self, single_action_space, single_obs_shape, num_agents, state_dim, n_max=5):
@@ -632,7 +635,7 @@ class PointNetAgent(nn.Module):
             values = self.critic_popart.denormalize(values)
         return values.view(-1, 1)
 
-    def get_action_and_value(self, x, action=None, denormalize=False):
+    def get_action_and_value(self, x, action=None, denormalize=False, compute_value=True):
         x_norm = self.obs_normalizer.normalize(x)
         global_feature = self._forward_actor_backbone(x_norm)
         actor_features = self.rho(global_feature)
@@ -647,7 +650,10 @@ class PointNetAgent(nn.Module):
         if action is None:
             action = probs.sample()
             
-        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), self.get_value(x, denormalize)
+        # FIX: Only run the critic if compute_value is True
+        value = self.get_value(x, denormalize) if compute_value else None
+            
+        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), value
 
 class TransformerAgent(nn.Module):
     def __init__(self, single_action_space, single_obs_shape, num_agents, state_dim, n_max=5, d_model=256, nhead=4, num_layers=3):
@@ -769,10 +775,11 @@ class TransformerAgent(nn.Module):
             values = self.critic_popart.denormalize(values)
         return values.view(-1, 1)
 
-    def get_action_and_value(self, x, action=None, denormalize=False):
+    def get_action_and_value(self, x, action=None, denormalize=False, compute_value=True):
         x_norm = self.obs_normalizer.normalize(x)
-        combined_ego = self._forward_actor_backbone(x_norm)
-        actor_features = self.actor(combined_ego)
+        
+        ego_features = self._forward_actor_backbone(x_norm)
+        actor_features = self.actor(ego_features)
         
         action_means = self.actor_mean(actor_features)
         action_logstds = self.actor_logstd.expand_as(action_means)
@@ -783,8 +790,10 @@ class TransformerAgent(nn.Module):
         probs = Normal(action_means, action_stds)
         if action is None:
             action = probs.sample()
+
+        value = self.get_value(x, denormalize) if compute_value else None
             
-        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), self.get_value(x, denormalize)
+        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), value
 
 class VMASVectorizedEnv:
     def __init__(self, args, seed, run_name, update_step=0):
@@ -1126,30 +1135,45 @@ if __name__ == "__main__":
     #     n_max=n_max
     # ).to(device)
 
-    # agent = TransformerAgent(
-    #     envs.single_action_space, 
-    #     envs.single_observation_space.shape, 
-    #     num_agents_per_game, 
-    #     state_dim=state_dim, 
-    #     n_max=n_max
-    # ).to(device)
-
-    agent = GraphAgent(
-        envs=envs, 
-        n_max=n_max, 
-        num_agents=num_agents_per_game,
-        radius=args.comm_radius
+    agent = TransformerAgent(
+        envs.single_action_space, 
+        envs.single_observation_space.shape, 
+        num_agents_per_game, 
+        state_dim=state_dim, 
+        n_max=n_max
     ).to(device)
 
-    optimizer = optim.Adam([
-            {'params': list(agent.backbone.parameters()) + 
-                       list(agent.actor_mlp.parameters()) + 
-                       list(agent.actor_mean.parameters()) + 
-                       [agent.actor_logstd], 'lr': 3e-4}, 
+    # agent = GraphAgent(
+    #     envs=envs, 
+    #     n_max=n_max, 
+    #     num_agents=num_agents_per_game,
+    #     radius=args.comm_radius
+    # ).to(device)
+
+    # optimizer = optim.Adam([
+    #             {'params': list(agent.actor.parameters()) + 
+    #                        list(agent.actor_mean.parameters()) + 
+    #                        [agent.actor_logstd], 'lr': 3e-4}, 
+                
+    #             {'params': list(agent.critic_encoder.parameters()) + 
+    #                        list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+    #         ], eps=1e-5)
+
+    # optimizer = optim.Adam([
+    #         {'params': list(agent.backbone.parameters()) + 
+    #                    list(agent.actor_mlp.parameters()) + 
+    #                    list(agent.actor_mean.parameters()) + 
+    #                    [agent.actor_logstd], 'lr': 3e-4}, 
             
-            {'params': list(agent.critic_mlp.parameters()) + 
-                       list(agent.critic_popart.parameters()), 'lr': 1e-3} 
-        ], eps=1e-5)
+    #         {'params': list(agent.critic_mlp.parameters()) + 
+    #                    list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+    #     ], eps=1e-5)
+
+    optimizer = optim.Adam([
+        {'params': agent.get_actor_parameters(), 'lr': 3e-4}, 
+        {'params': list(agent.critic_encoder.parameters()) + 
+                    list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+    ], eps=1e-5)
 
     obs = torch.zeros((args.num_steps, actual_num_envs) + envs.single_observation_space.shape).to(device)
     actions = torch.zeros((args.num_steps, actual_num_envs) + envs.single_action_space.shape).to(device)
@@ -1413,7 +1437,9 @@ if __name__ == "__main__":
     frames = []
     with torch.no_grad():
         for step in range(eval_max_cycles):
-            action, _, _, _ = agent.get_action_and_value(next_obs)
+            # FIX: Pass compute_value=False to bypass the strict CTDE Critic size requirements
+            action, _, _, _ = agent.get_action_and_value(next_obs, compute_value=False)
+            
             clipped_action = torch.clamp(action, -1.0, 1.0)
             
             actions_reshaped = clipped_action.view(1, eval_num_agents, -1)

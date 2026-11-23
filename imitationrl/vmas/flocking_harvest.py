@@ -10,7 +10,9 @@ import json
 
 # Import the architecture and environment wrapper directly from your flocking training script
 # from ppo_vmas_flocking_gnn import GraphAgent, VMASVectorizedEnv
-from ppo_vmas_flocking_mappo import Agent, PointNetAgent, VMASVectorizedEnv, TransformerAgent
+# from ppo_vmas_flocking_mappo import Agent, PointNetAgent, VMASVectorizedEnv, TransformerAgent
+from ppo_vmas_flocking_radius import MAPPOAgent, TransformerAgent, PointNetAgent, GraphAgent, VMASVectorizedEnv
+# from ppo_vmas_flocking_lidar import MAPPOAgent, TransformerAgent, PointNetAgent, GraphAgent, VMASVectorizedEnv
 
 class FlockingMetricTracker:
     def __init__(self, num_games, num_agents, agent_radius=0.1, desired_spacing=0.4, n_max=5, comm_radius=2.0):
@@ -175,6 +177,8 @@ def parse_harvest_args():
     parser.add_argument("--model-path", type=str, required=True)
     parser.add_argument("--num-landmarks", type=int, default=10, help="N config for harvest mode")
     parser.add_argument("--n-max", type=int, default=5, help="Must match GNN context window size during training")
+    parser.add_argument("--comm-radius", type=float, default=2.0, help="Must match comm-radius during training")
+    parser.add_argument("--lidar-rays", type=int, default=16, help="Number of LIDAR rays")
     parser.add_argument("--num-trajectories", type=int, default=500000)
     parser.add_argument("--chunk-size", type=int, default=100000)
     parser.add_argument("--seed", type=int, default=42)
@@ -201,33 +205,35 @@ def load_oracle_model(args, envs, device):
     """Initializes the architecture and loads strict weights.[cite: 1]"""
     state_dim = envs.num_agents * np.array(envs.single_observation_space.shape).prod()
 
+    n_max = args.n_max
+    # n_max = args.lidar_rays + 2
     # oracle = Agent(
     #         envs.single_action_space, 
     #         envs.single_observation_space.shape, 
     #         num_agents = envs.num_agents, 
     #         state_dim=state_dim, 
-    #         n_max=args.n_max
+    #         n_max=n_max
     #     ).to(device)
 
-    # oracle = PointNetAgent(
-    #     envs.single_action_space, 
-    #     envs.single_observation_space.shape, 
-    #     num_agents = envs.num_agents, 
-    #     state_dim=state_dim, 
-    #     n_max=args.n_max
-    # ).to(device)
-
-    oracle = TransformerAgent(
+    oracle = PointNetAgent(
         envs.single_action_space, 
         envs.single_observation_space.shape, 
-        envs.num_agents, 
+        num_agents = envs.num_agents, 
         state_dim=state_dim, 
-        n_max=args.n_max
+        n_max=n_max
     ).to(device)
+
+    # oracle = TransformerAgent(
+    #     envs.single_action_space, 
+    #     envs.single_observation_space.shape, 
+    #     envs.num_agents, 
+    #     state_dim=state_dim, 
+    #     n_max=n_max
+    # ).to(device)
 
     # oracle = GraphAgent(
     #     envs=envs, 
-    #     n_max=args.n_max, 
+    #     n_max=n_max, 
     #     num_agents=envs.num_agents
     # ).to(device)
 
@@ -300,7 +306,12 @@ def run_inference(args):
         args.num_envs = n_test * args.num_games_per_test
         
         envs = VMASVectorizedEnv(args, args.seed, run_name=f"{prefix_str}infer_run_{n_test}", update_step=0)
-        tracker = FlockingMetricTracker(envs.num_games, envs.num_agents)
+        tracker = FlockingMetricTracker(
+            envs.num_games, 
+            envs.num_agents, 
+            n_max=args.n_max, 
+            comm_radius=args.comm_radius
+        )
         oracle = load_oracle_model(args, envs, device)
         
         reset_data = envs.reset(seed=args.seed)
@@ -365,7 +376,12 @@ def harvest_imitation_data(args):
     is_recording = False
     
     envs = VMASVectorizedEnv(args, args.seed, run_name="harvest_run", update_step=0)
-    video_tracker = FlockingMetricTracker(envs.num_games, envs.num_agents)
+    video_tracker = FlockingMetricTracker(
+        envs.num_games, 
+        envs.num_agents, 
+        n_max=args.n_max, 
+        comm_radius=args.comm_radius
+    )
     oracle = load_oracle_model(args, envs, device)
     
     expert_obs = []

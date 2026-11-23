@@ -82,7 +82,7 @@ def parse_args():
         help="length of environment run")
     parser.add_argument("--lidar-rays", type=int, default=16, 
         help="Number of rays in the LIDAR sensor")
-    parser.add_argument("--lidar-range", type=float, default=0.5, 
+    parser.add_argument("--lidar-range", type=float, default=5.0, 
         help="Max range of the LIDAR sensor in Flocking")
     args = parser.parse_args()
     args.batch_size = int(args.num_envs * args.num_steps)
@@ -1094,13 +1094,13 @@ if __name__ == "__main__":
     state_dim = num_agents_per_game * np.array(envs.single_observation_space.shape).prod()
     num_nodes = args.lidar_rays + 2
 
-    # agent = PointNetAgent(
-    #     envs.single_action_space, 
-    #     envs.single_observation_space.shape, 
-    #     num_agents_per_game, 
-    #     state_dim=state_dim, 
-    #     n_max=num_nodes
-    # ).to(device)
+    agent = PointNetAgent(
+        envs.single_action_space, 
+        envs.single_observation_space.shape, 
+        num_agents_per_game, 
+        state_dim=state_dim, 
+        n_max=num_nodes
+    ).to(device)
 
     # agent = MAPPOAgent(
     #     envs.single_action_space, 
@@ -1118,21 +1118,36 @@ if __name__ == "__main__":
     #     n_max=num_nodes
     # ).to(device)
 
-    agent = GraphAgent(
-        envs=envs, 
-        n_max=num_nodes, 
-        num_agents=num_agents_per_game
-    ).to(device)
+    # agent = GraphAgent(
+    #     envs=envs, 
+    #     n_max=num_nodes, 
+    #     num_agents=num_agents_per_game
+    # ).to(device)
+
+    # optimizer = optim.Adam([
+    #             {'params': list(agent.actor.parameters()) + 
+    #                        list(agent.actor_mean.parameters()) + 
+    #                        [agent.actor_logstd], 'lr': 3e-4}, 
+                
+    #             {'params': list(agent.critic_encoder.parameters()) + 
+    #                        list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+    #         ], eps=1e-5)
+
+    # optimizer = optim.Adam([
+    #         {'params': list(agent.backbone.parameters()) + 
+    #                    list(agent.actor_mlp.parameters()) + 
+    #                    list(agent.actor_mean.parameters()) + 
+    #                    [agent.actor_logstd], 'lr': 3e-4}, 
+            
+    #         {'params': list(agent.critic_mlp.parameters()) + 
+    #                    list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+    #     ], eps=1e-5)
 
     optimizer = optim.Adam([
-            {'params': list(agent.backbone.parameters()) + 
-                       list(agent.actor_mlp.parameters()) + 
-                       list(agent.actor_mean.parameters()) + 
-                       [agent.actor_logstd], 'lr': 3e-4}, 
-            
-            {'params': list(agent.critic_mlp.parameters()) + 
-                       list(agent.critic_popart.parameters()), 'lr': 1e-3} 
-        ], eps=1e-5)
+        {'params': agent.get_actor_parameters(), 'lr': 3e-4}, 
+        {'params': list(agent.critic_encoder.parameters()) + 
+                    list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+    ], eps=1e-5)
 
     obs = torch.zeros((args.num_steps, actual_num_envs) + envs.single_observation_space.shape).to(device)
     actions = torch.zeros((args.num_steps, actual_num_envs) + envs.single_action_space.shape).to(device)
