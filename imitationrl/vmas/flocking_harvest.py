@@ -11,8 +11,8 @@ import json
 # Import the architecture and environment wrapper directly from your flocking training script
 # from ppo_vmas_flocking_gnn import GraphAgent, VMASVectorizedEnv
 # from ppo_vmas_flocking_mappo import Agent, PointNetAgent, VMASVectorizedEnv, TransformerAgent
-from ppo_vmas_flocking_radius import MAPPOAgent, TransformerAgent, PointNetAgent, GraphAgent, VMASVectorizedEnv
-# from ppo_vmas_flocking_lidar import MAPPOAgent, TransformerAgent, PointNetAgent, GraphAgent, VMASVectorizedEnv
+# from ppo_vmas_flocking_radius import MAPPOAgent, TransformerAgent, PointNetAgent, GraphAgent, VMASVectorizedEnv
+from ppo_vmas_flocking_lidar import MAPPOAgent, TransformerAgent, PointNetAgent, GraphAgent, VMASVectorizedEnv
 
 class FlockingMetricTracker:
     def __init__(self, num_games, num_agents, agent_radius=0.1, desired_spacing=0.4, n_max=5, comm_radius=2.0):
@@ -179,6 +179,7 @@ def parse_harvest_args():
     parser.add_argument("--n-max", type=int, default=5, help="Must match GNN context window size during training")
     parser.add_argument("--comm-radius", type=float, default=2.0, help="Must match comm-radius during training")
     parser.add_argument("--lidar-rays", type=int, default=16, help="Number of LIDAR rays")
+    parser.add_argument("--lidar-range", type=float, default=5.0, help="Max range of the LIDAR sensor")
     parser.add_argument("--num-trajectories", type=int, default=500000)
     parser.add_argument("--chunk-size", type=int, default=100000)
     parser.add_argument("--seed", type=int, default=42)
@@ -205,9 +206,9 @@ def load_oracle_model(args, envs, device):
     """Initializes the architecture and loads strict weights.[cite: 1]"""
     state_dim = envs.num_agents * np.array(envs.single_observation_space.shape).prod()
 
-    n_max = args.n_max
-    # n_max = args.lidar_rays + 2
-    # oracle = Agent(
+    # n_max = args.n_max
+    n_max = args.lidar_rays + 2
+    # oracle = MAPPOAgent(
     #         envs.single_action_space, 
     #         envs.single_observation_space.shape, 
     #         num_agents = envs.num_agents, 

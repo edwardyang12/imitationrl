@@ -949,7 +949,7 @@ class VMASVectorizedEnv:
         goal_rel = stacked_vmas_obs[:, :, 4:6]
         lidar = stacked_vmas_obs[:, :, 6:6+R]
         
-        angles = torch.linspace(-math.pi, math.pi, R + 1, device=self.device)[:-1]
+        angles = torch.linspace(0, 2 * math.pi, R + 1, device=self.device)[:-1]
         x = lidar * torch.cos(angles).view(1, 1, R)
         y = lidar * torch.sin(angles).view(1, 1, R)
         lidar_rel_pos = torch.stack([x, y], dim=-1) 

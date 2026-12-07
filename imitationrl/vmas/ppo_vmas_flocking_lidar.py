@@ -18,6 +18,8 @@ from torch_geometric.nn import GATConv, global_mean_pool, global_max_pool, Messa
 from torch.distributions.normal import Normal
 from torch.utils.tensorboard import SummaryWriter
 from vmas.scenarios.flocking import Scenario as BaseFlocking
+from vmas.simulator.core import Agent
+from vmas.simulator.sensors import Lidar
 
 def parse_args():
     # fmt: off
@@ -32,7 +34,7 @@ def parse_args():
         help="if toggled, cuda will be enabled by default")
     parser.add_argument("--track", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
         help="if toggled, this experiment will be tracked with Weights and Biases")
-    parser.add_argument("--wandb-project-name", type=str, default="vmas-flocking-lidar",
+    parser.add_argument("--wandb-project-name", type=str, default="vmas-flocking-lidar-2",
         help="the wandb's project name")
     parser.add_argument("--wandb-entity", type=str, default=None,
         help="the entity (team) of wandb's project")
@@ -93,14 +95,20 @@ def parse_args():
 class FlockingLidarObs(BaseFlocking):
     def make_world(self, batch_dim: int, device: torch.device, **kwargs):
         n_lidar_rays = kwargs.pop("n_lidar_rays", 16)
-        lidar_range = kwargs.pop("lidar_range", 0.5)
+        lidar_range = kwargs.pop("lidar_range", 5.0)
         world = super().make_world(batch_dim, device, **kwargs)
         
-        # Override the default Lidar sensor parameters on each flocking agent
+        # Replace the default obstacle-only Lidar with an agent-detecting Lidar
         for agent in world.agents:
-            if len(agent.sensors) > 0:
-                agent.sensors[0]._n_rays = n_lidar_rays
-                agent.sensors[0]._max_range = lidar_range
+            lidar = Lidar(
+                world,
+                n_rays=n_lidar_rays,
+                max_range=lidar_range,
+                entity_filter=lambda e: isinstance(e, Agent),
+            )
+            lidar.agent = agent
+            agent.sensors.clear()
+            agent.sensors.append(lidar)
         return world
 
     def observation(self, agent):
@@ -462,7 +470,7 @@ class GraphAgent(nn.Module):
             
         return values.view(-1, 1)
 
-    def get_action_and_value(self, x_flat, action=None, denormalize=False):
+    def get_action_and_value(self, x_flat, action=None, denormalize=False, compute_value=True):
         x_norm = self.obs_normalizer.normalize(x_flat)
         valid_x, node_embeddings, valid_batch = self.backbone(x_norm)
         
@@ -553,7 +561,7 @@ class MAPPOAgent(nn.Module):
             values = self.critic_popart.denormalize(values)
         return values.view(-1, 1)
 
-    def get_action_and_value(self, x, action=None, denormalize=False):
+    def get_action_and_value(self, x, action=None, denormalize=False, compute_value=True):
         x_norm = self.obs_normalizer.normalize(x)
         
         actor_features = self.actor(x_norm)
@@ -565,8 +573,10 @@ class MAPPOAgent(nn.Module):
         probs = Normal(action_means, action_stds)
         if action is None:
             action = probs.sample()
+
+        value = self.get_value(x, denormalize) if compute_value else None
             
-        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), self.get_value(x, denormalize)
+        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), value
 
 class PointNetAgent(nn.Module):
     def __init__(self, single_action_space, single_obs_shape, num_agents, state_dim, n_max=18):
@@ -648,7 +658,7 @@ class PointNetAgent(nn.Module):
             values = self.critic_popart.denormalize(values)
         return values.view(-1, 1)
 
-    def get_action_and_value(self, x, action=None, denormalize=False):
+    def get_action_and_value(self, x, action=None, denormalize=False, compute_value=True):
         x_norm = self.obs_normalizer.normalize(x)
         global_feature = self._forward_actor_backbone(x_norm)
         actor_features = self.rho(global_feature)
@@ -663,7 +673,10 @@ class PointNetAgent(nn.Module):
         if action is None:
             action = probs.sample()
             
-        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), self.get_value(x, denormalize)
+        # FIX: Only run the critic if compute_value is True
+        value = self.get_value(x, denormalize) if compute_value else None
+            
+        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), value
 
 class TransformerAgent(nn.Module):
     def __init__(self, single_action_space, single_obs_shape, num_agents, state_dim, n_max=18, d_model=256, nhead=4, num_layers=3):
@@ -784,7 +797,7 @@ class TransformerAgent(nn.Module):
             values = self.critic_popart.denormalize(values)
         return values.view(-1, 1)
 
-    def get_action_and_value(self, x, action=None, denormalize=False):
+    def get_action_and_value(self, x, action=None, denormalize=False, compute_value=True):
         x_norm = self.obs_normalizer.normalize(x)
         combined_ego = self._forward_actor_backbone(x_norm)
         actor_features = self.actor(combined_ego)
@@ -798,8 +811,10 @@ class TransformerAgent(nn.Module):
         probs = Normal(action_means, action_stds)
         if action is None:
             action = probs.sample()
+
+        value = self.get_value(x, denormalize) if compute_value else None
             
-        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), self.get_value(x, denormalize)
+        return action, probs.log_prob(action).sum(1), probs.entropy().sum(1), value
 
 class VMASVectorizedEnv:
     def __init__(self, args, seed, run_name, update_step=0):
@@ -854,7 +869,7 @@ class VMASVectorizedEnv:
         # LIDAR rays are appended at the very end of the observation vector
         lidar = stacked_vmas_obs[:, :, -R:]
         
-        angles = torch.linspace(-math.pi, math.pi, R + 1, device=self.device)[:-1]
+        angles = torch.linspace(0, 2 * math.pi, R + 1, device=self.device)[:-1]
         x = lidar * torch.cos(angles).view(1, 1, R)
         y = lidar * torch.sin(angles).view(1, 1, R)
         lidar_rel_pos = torch.stack([x, y], dim=-1) 
@@ -879,12 +894,6 @@ class VMASVectorizedEnv:
         # 3. LIDAR Obstacle / Neighbor Nodes (Indices 2..R+1)
         obs_nodes = torch.zeros((B, N, R, self.feature_dim), device=self.device)
         obs_nodes[..., 0:2] = lidar_rel_pos
-        # Push un-hit rays 100m away to prevent ghost interference
-        obs_nodes[..., 0:2] = torch.where(
-            hit_mask.unsqueeze(-1), 
-            obs_nodes[..., 0:2], 
-            torch.full_like(obs_nodes[..., 0:2], 100.0)
-        )
         obs_nodes[..., 7] = 1.0 # is_obstacle / lidar hit
         obs_nodes[..., 8] = hit_mask.float() # is_active
         obs_nodes[..., 9] = -1.0
@@ -1132,17 +1141,17 @@ if __name__ == "__main__":
     #             {'params': list(agent.critic_encoder.parameters()) + 
     #                        list(agent.critic_popart.parameters()), 'lr': 1e-3} 
     #         ], eps=1e-5)
-
+    
     # optimizer = optim.Adam([
     #         {'params': list(agent.backbone.parameters()) + 
-    #                    list(agent.actor_mlp.parameters()) + 
-    #                    list(agent.actor_mean.parameters()) + 
-    #                    [agent.actor_logstd], 'lr': 3e-4}, 
+    #                     list(agent.actor_mlp.parameters()) + 
+    #                     list(agent.actor_mean.parameters()) + 
+    #                     [agent.actor_logstd], 'lr': 3e-4}, 
             
     #         {'params': list(agent.critic_mlp.parameters()) + 
-    #                    list(agent.critic_popart.parameters()), 'lr': 1e-3} 
+    #                     list(agent.critic_popart.parameters()), 'lr': 1e-3} 
     #     ], eps=1e-5)
-
+    
     optimizer = optim.Adam([
         {'params': agent.get_actor_parameters(), 'lr': 3e-4}, 
         {'params': list(agent.critic_encoder.parameters()) + 
@@ -1413,7 +1422,7 @@ if __name__ == "__main__":
     frames = []
     with torch.no_grad():
         for step in range(eval_max_cycles):
-            action, _, _, _ = agent.get_action_and_value(next_obs)
+            action, _, _, _ = agent.get_action_and_value(next_obs, compute_value=False)
             clipped_action = torch.clamp(action, -1.0, 1.0)
             
             actions_reshaped = clipped_action.view(1, eval_num_agents, -1)
